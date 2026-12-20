@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0f172a"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.svg"><meta name="apple-mobile-web-app-capable" content="yes"><title>MeinLife</title>
+<style>:root{--bg:#0f172a;--c:#1e293b;--t:#e2e8f0;--a:#38bdf8}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px system-ui;padding-bottom:80px}
+header{padding:16px;font-size:20px;font-weight:700}main{padding:0 12px}.card{background:var(--c);border-radius:14px;padding:12px;margin:10px 0}
+input,select,textarea,button{font:inherit;border-radius:10px;border:1px solid #334155;background:#0b1220;color:var(--t);padding:10px;width:100%;margin:4px 0}
+button{background:var(--a);color:#001;border:0;font-weight:600}button.s{background:#334155;color:var(--t);width:auto;padding:6px 10px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--c);overflow-x:auto;padding-bottom:env(safe-area-inset-bottom)}
+nav a{flex:1;min-width:70px;text-align:center;padding:12px 6px;font-size:13px;color:#94a3b8}nav a.on{color:var(--a)}
+.row{display:flex;gap:6px;align-items:center}.row>*{flex:1}.row>.s{flex:0}small{color:#94a3b8}.done{text-decoration:line-through;opacity:.5}</style></head><body>
+<header id="h"></header><main id="m"></main><nav id="n"></nav>
+<script>
+const $=s=>document.querySelector(s);
+let D=JSON.parse(localStorage.getItem('ml')||'null')||{tasks:[],notes:[],workouts:[],plan:{},routines:[],events:[],custom:[],cfg:{gid:''}};
+const save=()=>localStorage.setItem('ml',JSON.stringify(D));
+const uid=()=>Math.random().toString(36).slice(2,9);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const DAYS=['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'],RR=['MO','TU','WE','TH','FR','SA','SU'];
+let tab='heute';
+const tabs=[['heute','Heute'],['plan','Training'],['tasks','Planer'],['notes','Notizen'],['rout','Routinen'],['kal','Kalender'],...[]];
+function nav(){const all=[...tabs,...D.custom.map(c=>['c_'+c.id,c.name]),['set','⚙︎']];$('#n').innerHTML=all.map(t=>`<a href="#" class="${tab==t[0]?'on':''}" onclick="go('${t[0]}');return false">${esc(t[1])}</a>`).join('')}
+function go(t){tab=t;nav();render()}
+function dt(d,t){return d.replace(/-/g,'')+'T'+(t||'0900').replace(':','')+'00'}
+function ics(list){return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//MeinLife//DE\r\n'+list.map(e=>`BEGIN:VEVENT\r\nUID:${e.id}@meinlife\r\nDTSTAMP:${dt(new Date().toISOString().slice(0,10),'0000')}\r\nDTSTART:${dt(e.date,e.time)}\r\nDTEND:${dt(e.date,e.end||addH(e.time))}\r\nSUMMARY:${e.title}\r\n${e.rr?'RRULE:FREQ=WEEKLY;BYDAY='+e.rr+'\r\n':''}END:VEVENT\r\n`).join('')+'END:VCALENDAR'}
+function addH(t){let[h,m]=(t||'09:00').split(':');return String((+h+1)%24).padStart(2,'0')+':'+m}
+function dl(list,name){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ics(list)],{type:'text/calendar'}));a.download=name+'.ics';a.click()}
+let tok=null;
+function gauth(){if(!D.cfg.gid)return alert('Erst Google Client-ID in ⚙︎ eintragen');
+ if(!window.google){const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=gauth;document.head.appendChild(s);return}
+ google.accounts.oauth2.initTokenClient({client_id:D.cfg.gid,scope:'https://www.googleapis.com/auth/calendar',callback:r=>{tok=r.access_token;render()}}).requestAccessToken()}
+async function gapi(p,o){const r=await fetch('https://www.googleapis.com/calendar/v3/'+p,{...o,headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'}});return r.json()}
+async function gpush(e){if(!tok)return alert('Erst mit Google verbinden (Kalender-Tab)');
+ const tz=Intl.DateTimeFormat().resolvedOptions().timeZone,t=e.time||'09:00',en=e.end||addH(t);
+ const b={summary:e.title,start:{dateTime:e.date+'T'+t+':00',timeZone:tz},end:{dateTime:e.date+'T'+en+':00',timeZone:tz}};
+ if(e.rr)b.recurrence=['RRULE:FREQ=WEEKLY;BYDAY='+e.rr];
+ const r=await gapi('calendars/primary/events',{method:'POST',body:JSON.stringify(b)});alert(r.id?'In Google Kalender eingetragen ✔':'Fehler: '+JSON.stringify(r.error))}
+async function gload(){if(!tok)return;const r=await gapi('calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=15&timeMin='+new Date().toISOString());window.gev=r.items||[];render()}
+function render(){$('#h').textContent=(tabs.concat([['set','Einstellungen']]).find(t=>t[0]==tab)||[0,(D.custom.find(c=>'c_'+c.id==tab)||{}).name])[1];const m=$('#m');
+const f={heute,plan,tasks,notes,rout,kal,set}[tab];m.innerHTML=f?f():customView()}
+function heute(){const d=new Date(),wd=(d.getDay()+6)%7,p=D.plan[wd]||[];const open=D.tasks.filter(t=>!t.done).slice(0,5);
+return `<div class=card><b>${DAYS[wd]}</b><br><small>Training heute</small><br>${p.length?p.map(esc).join('<br>'):'Ruhetag'}</div><div class=card><b>Offene Aufgaben</b><br>${open.map(t=>esc(t.text)).join('<br>')||'–'}</div><div class=card><b>Routinen</b><br>${D.routines.filter(r=>r.days.includes(RR[wd])).map(r=>esc(r.title)+' '+r.time).join('<br>')||'–'}</div>`+((window.gev||[]).length?`<div class=card><b>Google Kalender</b><br>${gev.map(e=>esc(e.summary||'')+' <small>'+(e.start.dateTime||e.start.date).slice(0,16).replace('T',' ')+'</small>').join('<br>')}</div>`:'')}
+function plan(){return DAYS.map((n,i)=>`<div class=card><b>${n}</b>${(D.plan[i]||[]).map((x,j)=>`<div class=row><span>${esc(x)}</span><button class=s onclick="D.plan[${i}].splice(${j},1);save();render()">✕</button></div>`).join('')}<div class=row><input id=p${i} placeholder="z.B. Intervalle 6x800m"><button class=s onclick="addP(${i})">+</button></div></div>`).join('')+`<div class=card><b>Workout-Log</b><div class=row><input id=wn placeholder="Übung/Lauf"><input id=wv placeholder="Wert (kg/km)"></div><button onclick="D.workouts.unshift({n:wn.value,v:wv.value,d:new Date().toLocaleDateString('de')});save();render()">Eintragen</button>${D.workouts.slice(0,15).map(w=>`<div><small>${w.d}</small> ${esc(w.n)} – ${esc(w.v)}</div>`).join('')}</div>`}
+function addP(i){const v=$('#p'+i).value;if(!v)return;(D.plan[i]=D.plan[i]||[]).push(v);save();render()}
+function tasks(){return `<div class=card><input id=tt placeholder="Neue Aufgabe"><div class=row><input id=td type=date><input id=tm type=time></div><div class=row><button onclick="addT()">Hinzufügen</button><button style="background:#334155;color:#e2e8f0" onclick="addT(1)">+ Kalender</button></div></div>`+D.tasks.map(t=>`<div class="card row"><input type=checkbox style="flex:0;width:24px" ${t.done?'checked':''} onchange="tg('${t.id}')"><span class="${t.done?'done':''}">${esc(t.text)}<br><small>${t.date||''} ${t.time||''}</small></span><button class=s onclick="D.tasks=D.tasks.filter(x=>x.id!='${t.id}');save();render()">✕</button></div>`).join('')}
+function addT(cal){if(!tt.value)return;const t={id:uid(),text:tt.value,date:td.value,time:tm.value};D.tasks.push(t);save();if(cal&&t.date){const e={id:t.id,title:t.text,date:t.date,time:t.time||'09:00'};D.events.push(e);tok?gpush(e):dl([e],'termin')}render()}
+function tg(id){const t=D.tasks.find(x=>x.id==id);t.done=!t.done;save();render()}
+function notes(){return `<div class=card><input id=nt placeholder="Titel"><textarea id=nb rows=4 placeholder="Notiz"></textarea><button onclick="D.notes.unshift({id:uid(),t:nt.value,b:nb.value});save();render()">Speichern</button><input placeholder="Suchen…" oninput="q(this.value)"></div><div id=nl>${nl('')}</div>`}
+function nl(q){return D.notes.filter(n=>(n.t+n.b).toLowerCase().includes(q.toLowerCase())).map(n=>`<div class=card><b>${esc(n.t)}</b><br>${esc(n.b).replace(/\n/g,'<br>')}<br><button class=s onclick="D.notes=D.notes.filter(x=>x.id!='${n.id}');save();render()">Löschen</button></div>`).join('')}
+function q(v){$('#nl').innerHTML=nl(v)}
+function rout(){return `<div class=card><input id=rt placeholder="Routine, z.B. Lauftraining"><div class=row><input id=rz type=time value="18:00"><input id=rl type=number value=60 min=15 step=15></div><div class=row>${RR.map((r,i)=>`<label style="flex:0"><input type=checkbox class=rd value=${r} style="width:auto">${DAYS[i].slice(0,2)}</label>`).join('')}</div><button onclick="addR()">Routine anlegen & in Kalender</button></div>`+D.routines.map(r=>`<div class=card><b>${esc(r.title)}</b> ${r.time}<br><small>${r.days.join(', ')}</small><br><button class=s onclick="rcal('${r.id}')">Kalender</button> <button class=s onclick="D.routines=D.routines.filter(x=>x.id!='${r.id}');save();render()">✕</button></div>`).join('')}
+function nextDate(code){const t=new Date();for(let i=0;i<8;i++){const d=new Date(t.getTime()+i*864e5);if(RR[(d.getDay()+6)%7]==code)return d.toISOString().slice(0,10)}}
+function revs(r){return r.days.map(c=>({id:r.id+c,title:r.title,date:nextDate(c),time:r.time,end:r.end,rr:c}))}
+function addR(){const days=[...document.querySelectorAll('.rd:checked')].map(x=>x.value);if(!rt.value||!days.length)return alert('Titel & Tage wählen');
+const[h,m]=rz.value.split(':').map(Number),e=new Date(0,0,0,h,m+ +rl.value);const r={id:uid(),title:rt.value,time:rz.value,end:String(e.getHours()).padStart(2,'0')+':'+String(e.getMinutes()).padStart(2,'0'),days};D.routines.push(r);save();rcal(r.id);render()}
+function rcal(id){const r=D.routines.find(x=>x.id==id);tok?revs(r).forEach(gpush):dl(revs(r),r.title)}
+function kal(){return `<div class=card>${tok?'<b>Google verbunden ✔</b><button onclick="gload()">Termine laden</button>':'<button onclick="gauth()">Mit Google Kalender verbinden</button><small>Ohne Verbindung: Einträge als .ics-Datei → Tippen öffnet Apple/Google Kalender.</small>'}</div><div class=card><b>Neuer Termin</b><input id=et placeholder=Titel><div class=row><input id=ed type=date><input id=etm type=time value="09:00"></div><button onclick="addE()">Erstellen</button></div>`+(window.gev||[]).map(e=>`<div class=card>${esc(e.summary||'')}<br><small>${(e.start.dateTime||e.start.date).slice(0,16).replace('T',' ')}</small></div>`).join('')}
+function addE(){if(!et.value||!ed.value)return;const e={id:uid(),title:et.value,date:ed.value,time:etm.value};D.events.push(e);save();tok?gpush(e):dl([e],'termin')}
+function customView(){const c=D.custom.find(x=>'c_'+x.id==tab);if(!c)return'';return `<div class=card><div class=row><input id=ci placeholder="Neuer Eintrag"><button class=s onclick="c_add('${c.id}')">+</button></div></div>`+c.items.map((x,i)=>`<div class="card row"><span>${esc(x)}</span><button class=s onclick="D.custom.find(z=>z.id=='${c.id}').items.splice(${i},1);save();render()">✕</button></div>`).join('')+`<button class=s onclick="D.custom=D.custom.filter(z=>z.id!='${c.id}');go('heute')">Modul löschen</button>`}
+function c_add(id){if(!ci.value)return;D.custom.find(z=>z.id==id).items.push(ci.value);save();render()}
+function set(){return `<div class=card><b>Neues Modul</b><small> (z.B. Einkauf, Ausgaben, Ziele)</small><input id=cn placeholder="Name"><button onclick="D.custom.push({id:uid(),name:cn.value,items:[]});save();nav();render()">Modul hinzufügen</button></div><div class=card><b>Google OAuth Client-ID</b><input id=gid value="${esc(D.cfg.gid)}"><button onclick="D.cfg.gid=gid.value;save();alert('OK')">Speichern</button></div><div class=card><button onclick="bk()">Backup exportieren</button><input type=file onchange="rs(this)"></div>`}
+function bk(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(D)]));a.download='meinlife.json';a.click()}
+function rs(i){const r=new FileReader();r.onload=()=>{D=JSON.parse(r.result);save();nav();go('heute')};r.readAsText(i.files[0])}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+nav();render();
+</script></body></html>
